@@ -182,6 +182,17 @@ internal sealed class ClientObjectiveHudOptimisation : OptimisationModule
         // ReSharper disable once InconsistentNaming
         private static bool ObjectiveOverlayManagerUpdatePrefix(ObjectiveOverlayManager __instance)
         {
+            // 0.35: with the 3D cockpit HUD on, vanilla hides these flat overlays (the HUD glass draws objectives).
+            // Let vanilla handle that case so the flat markers don't come back on top of the 3D HUD, and so other
+            // mods that patch the vanilla method (e.g. to show flat markers in third person) keep working.
+            var hudMode = SceneSingleton<NuclearOption.PhysicalHUD.HUDModeManager>.i;
+            if (hudMode != null && hudMode.IsPhysical3D)
+            {
+                _hudObjectivesForcedHidden = false;
+                _nextHudDataUpdate = 0f;
+                return true;
+            }
+
             TrackHudManager(__instance);
             if (!_showHudObjectives)
             {

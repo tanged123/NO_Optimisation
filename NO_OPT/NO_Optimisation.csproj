@@ -1,8 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <Game_Path>Y:\Games\steamapps\common\Nuclear Option\NuclearOption_Data\Managed</Game_Path>
-        <ModDestination>$(Game_Path)\..\..\BepInEx\plugins</ModDestination>
+        <!--
+            Path to the Nuclear Option install. Override on the command line, for example
+            dotnet build -c Release "-p:GameDir=D:\SteamLibrary\steamapps\common\Nuclear Option\"
+            Everything the mod compiles against (game, Unity and BepInEx assemblies) comes from this folder,
+            so the build always matches the installed game version.
+        -->
+        <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Nuclear Option\</GameDir>
+        <GameDir Condition="!HasTrailingSlash('$(GameDir)')">$(GameDir)\</GameDir>
+        <Game_Path>$(GameDir)NuclearOption_Data\Managed</Game_Path>
+        <BepInExCore>$(GameDir)BepInEx\core</BepInExCore>
+        <!-- Set Deploy=false to build without copying into BepInEx\plugins -->
+        <Deploy Condition="'$(Deploy)' == ''">true</Deploy>
+        <ModDestination>$(GameDir)BepInEx\plugins</ModDestination>
 
         <TargetFramework>net48</TargetFramework>
         <AssemblyName>Apul.NO_Optimisation</AssemblyName>
@@ -10,7 +21,7 @@
         <PackageId>Apul.NO_Optimisation</PackageId>
         <Title>NO_Optimisation</Title>
         <Description>A mod to optimise Nuclear Option.</Description>
-        <Version>0.34.2.4</Version>
+        <Version>0.35.0.0</Version>
         <Authors>Appulcake</Authors>
         <PackageTags>nuclear;option;bepinex</PackageTags>
 
@@ -23,11 +34,6 @@
         <LangVersion>latest</LangVersion>
         <Nullable>enable</Nullable>
 
-        <RestoreAdditionalProjectSources>
-            https://api.nuget.org/v3/index.json;
-            https://nuget.bepinex.dev/v3/index.json;
-            https://nuget.samboy.dev/v3/index.json
-        </RestoreAdditionalProjectSources>
         <RootNamespace>NO_OPT</RootNamespace>
         <NoWarn>$(NoWarn);CS0436</NoWarn>
     </PropertyGroup>
@@ -35,10 +41,19 @@
     <ItemGroup>
         <PackageReference Include="AssetsTools.NET" Version="3.0.5" />
         <PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" Version="0.4.3" PrivateAssets="all" ExcludeAssets="runtime"/>
-        <PackageReference Include="BepInEx.Analyzers" Version="1.*" PrivateAssets="all"/>
-        <PackageReference Include="BepInEx.Core" Version="5.*"/>
-        <PackageReference Include="BepInEx.PluginInfoProps" Version="2.*"/>
-        <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" IncludeAssets="compile"/>
+    </ItemGroup>
+
+    <!-- BepInEx 5 and HarmonyX, as shipped with the game's BepInEx install -->
+    <ItemGroup>
+        <Reference Include="BepInEx" HintPath="$(BepInExCore)\BepInEx.dll" Private="False"/>
+        <Reference Include="0Harmony" HintPath="$(BepInExCore)\0Harmony.dll" Private="False"/>
+    </ItemGroup>
+
+    <!-- Unity 6 engine modules from the game (0.35 moved from Unity 2022.3 to Unity 6) -->
+    <ItemGroup>
+        <Reference Include="$(Game_Path)\UnityEngine.dll;$(Game_Path)\UnityEngine.*Module.dll" Private="False"/>
+        <Reference Include="Unity.Mathematics" HintPath="$(Game_Path)\Unity.Mathematics.dll" Private="False"/>
+        <Reference Include="Unity.Collections" HintPath="$(Game_Path)\Unity.Collections.dll" Private="False"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -74,17 +89,12 @@
       <None Include="Client\ClientUiDiagnosticsModule.cs" />
     </ItemGroup>
 
-    <Target Name="PostBuild" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(ModDestination)' != ''">
-        <!-- Create an item for all .dll files in the output directory -->
+    <Target Name="PostBuild" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(Deploy)' == 'true'">
+        <!-- Copies the mod and AssetsTools.NET (a runtime dependency) into BepInEx\plugins\Apul.NO_Optimisation -->
         <CreateItem Include="$(OutDir)*.dll">
             <Output TaskParameter="Include" ItemName="DllFiles"/>
         </CreateItem>
-
-        <!-- Copy the build output -->
-        <Message Text="Copying build output assemblies from $(OutDir)*.dll to $(ModDestination)\$(AssemblyName)-$(Configuration)" Importance="high"/>
+        <Message Text="Copying build output assemblies from $(OutDir)*.dll to $(ModDestination)\$(AssemblyName)" Importance="high"/>
         <Copy SourceFiles="@(DllFiles)" DestinationFolder="$(ModDestination)\$(AssemblyName)"/>
-
-        <Message Text="Copying build output assemblies from $(OutDir)*.dll to Y:\NOServers\ApulTest1\BepInEx\plugins\$(AssemblyName)" Importance="high"/>
-        <Copy SourceFiles="@(DllFiles)" DestinationFolder="Y:\NOServer\servers\ApulTest1\BepInEx\plugins\$(AssemblyName)"/>
     </Target>
 </Project>

@@ -32,7 +32,9 @@ internal sealed class ClientLiveryOptimisation : OptimisationModule
         InFlight.Clear();
     }
     
-    private static async UniTask LoadWorkshopPreflighted(LiveryBehaviour behaviour, LiveryKey key, LiveryKey? fallback,
+    // Mirrors LiveryBehaviour.GetLiveryData (0.35) for workshop liveries, with the RGB24 preflight in front of the
+    // vanilla load. Returns the loaded livery, or null; LiveryBehaviour.Load applies it.
+    private static async UniTask<LiveryData?> LoadWorkshopPreflighted(LiveryBehaviour behaviour, LiveryKey key,
         CancellationToken cancel)
     {
         if (cancel == CancellationToken.None)
@@ -71,7 +73,7 @@ internal sealed class ClientLiveryOptimisation : OptimisationModule
                 if (cancel.IsCancellationRequested)
                 {
                     Plugin.Log($"Workshop load cancelled after preflight for {key}");
-                    return;
+                    return null;
                 }
                 
                 if (preflight.Decision == PreflightDecision.Safe)
@@ -81,19 +83,16 @@ internal sealed class ClientLiveryOptimisation : OptimisationModule
                     success = loadedHandle.IsValid();
                     Plugin.Log($"Workshop LoadImpl finished for {key} successfully: {success}");
                     if (cancel.IsCancellationRequested)
-                    {
-                        ReleaseHandle(ref loadedHandle);
-                        return;
-                    }
+                        return null;
                     
                     if (success)
                     {
-                        behaviour.SetLivery(loadedHandle.Result);
                         var previousHandle = behaviour.handle;
                         behaviour.handle = loadedHandle;
                         loadedHandle = default;
                         ReleaseHandle(ref previousHandle);
-                        Plugin.Log($"Workshop livery {key} applied");
+                        Plugin.Log($"Workshop livery {key} loaded");
+                        return behaviour.handle.Result;
                     }
                 }
                 else
@@ -123,16 +122,18 @@ internal sealed class ClientLiveryOptimisation : OptimisationModule
             behaviour.IsLoading = false;
         }
         
-        if (!success)
+        var locality = aircraft != null && aircraft.HasAuthority ? "local" : "remote";
+        Plugin.Log($"Workshop livery {key} load failed/stopped for {locality} player");
+        // Same fallback rule as vanilla: use the stored fallback once, then clear it
+        if (behaviour.fallback.HasValue)
         {
-            var locality = aircraft != null && aircraft.HasAuthority ? "local" : "remote";
-            Plugin.Log($"Workshop livery {key} load failed/stopped for {locality} player");
-            if (fallback.HasValue)
-            {
-                Plugin.Log($"Loading fallback for {key} => {fallback.Value}");
-                await behaviour.Load(fallback.Value, null, cancel);
-            }
+            var fallback = behaviour.fallback.Value;
+            behaviour.fallback = null;
+            Plugin.Log($"Loading fallback for {key} => {fallback}");
+            return await behaviour.GetLiveryData(fallback, cancel);
         }
+        
+        return null;
     }
     
     private static void ReleaseHandle(ref AsyncOperationHandle<LiveryData> handle)
@@ -355,18 +356,20 @@ internal sealed class ClientLiveryOptimisation : OptimisationModule
     [HarmonyPatch]
     private static class LiveryPatches
     {
+        // 0.35 split loading into GetLiveryData (load and return) and Load (apply). GetLiveryData is also used by
+        // the mission editor's spawn point preview, so intercepting it covers every workshop livery load.
         [HarmonyTargetMethod]
         [UsedImplicitly]
         private static MethodBase TargetMethod() =>
-            AccessTools.Method(typeof(LiveryBehaviour), nameof(LiveryBehaviour.Load),
-                [typeof(LiveryKey), typeof(LiveryKey?), typeof(CancellationToken)]);
+            AccessTools.Method(typeof(LiveryBehaviour), nameof(LiveryBehaviour.GetLiveryData),
+                [typeof(LiveryKey), typeof(CancellationToken)]);
         
         [HarmonyPrefix]
         [HarmonyPriority(Priority.First)]
         // ReSharper disable once InconsistentNaming
-        private static bool LoadPrefix(LiveryBehaviour __instance, LiveryKey key, LiveryKey? fallback,
+        private static bool GetLiveryDataPrefix(LiveryBehaviour __instance, LiveryKey key, CancellationToken cancel,
             // ReSharper disable once InconsistentNaming
-            CancellationToken cancel, ref UniTask __result)
+            ref UniTask<LiveryData> __result)
         {
 #pragma warning disable Harmony003
             if (key.Type != LiveryKey.KeyType.Workshop)
@@ -377,7 +380,7 @@ internal sealed class ClientLiveryOptimisation : OptimisationModule
             }
             
             Plugin.Log($"Intercepting workshop livery {key} load");
-            __result = LoadWorkshopPreflighted(__instance, key, fallback, cancel);
+            __result = LoadWorkshopPreflighted(__instance, key, cancel)!;
             return false;
         }
     }

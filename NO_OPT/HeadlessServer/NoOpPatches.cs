@@ -40,7 +40,7 @@ internal sealed partial class HeadlessServerOptimisations
             AddTarget(targets, typeof(Turbojet), nameof(Turbojet.Animate));
             AddTarget(targets, typeof(JetNozzle.Afterburner), nameof(JetNozzle.Afterburner.Audio),
                 typeof(float), typeof(float));
-            AddTarget(targets, typeof(JetNozzle.Afterburner), nameof(JetNozzle.Afterburner.EnableAudio));
+            // 0.35 removed Afterburner.EnableAudio: Run() and Audio() now switch the sources on and off themselves.
             AddTarget(targets, typeof(JetNozzle.JetParticleParameters),
                 nameof(JetNozzle.JetParticleParameters.UpdateParticles),
                 typeof(float), typeof(float), typeof(float));

@@ -99,9 +99,10 @@ internal sealed class ClientHudOptimisation : OptimisationModule
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static float ToInterval(float updatesPerSecond) => updatesPerSecond > 0f ? 1f / updatesPerSecond : 0f;
         
+        // Runs last so other mods' prefixes (e.g. ones that set drawUnitMarkers for third person) apply first
         [HarmonyPatch(typeof(CombatHUD), nameof(CombatHUD.UpdateMarkers))]
         [HarmonyPrefix]
-        [HarmonyPriority(Priority.First)]
+        [HarmonyPriority(Priority.Last)]
         // ReSharper disable once InconsistentNaming
         private static bool CombatHUDUpdateMarkersPrefix(CombatHUD __instance)
         {
@@ -125,7 +126,9 @@ internal sealed class ClientHudOptimisation : OptimisationModule
             var jamAcc = __instance.jamAccumulation;
             var markers = __instance.markers;
             var count = markers?.Count ?? 0;
-            if (markers != null && count > 0)
+            // 0.35: drawUnitMarkers is false while the 3D cockpit HUD draws the markers instead, and vanilla then
+            // skips the flat markers entirely
+            if (__instance.drawUnitMarkers && markers != null && count > 0)
             {
                 EnsureStateCapacity(count);
                 for (var i = 0; i < count; i++)
