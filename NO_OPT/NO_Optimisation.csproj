@@ -8,12 +8,14 @@
             so the build always matches the installed game version.
         -->
         <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Nuclear Option\</GameDir>
-        <GameDir Condition="!HasTrailingSlash('$(GameDir)')">$(GameDir)\</GameDir>
-        <Game_Path>$(GameDir)NuclearOption_Data\Managed</Game_Path>
-        <BepInExCore>$(GameDir)BepInEx\core</BepInExCore>
+        <!-- A -p:GameDir=... value is a global property and can't be reassigned, so normalise a local copy -->
+        <GameRoot>$(GameDir)</GameRoot>
+        <GameRoot Condition="!HasTrailingSlash('$(GameRoot)')">$(GameRoot)\</GameRoot>
+        <Game_Path>$(GameRoot)NuclearOption_Data\Managed</Game_Path>
+        <BepInExCore>$(GameRoot)BepInEx\core</BepInExCore>
         <!-- Set Deploy=false to build without copying into BepInEx\plugins -->
         <Deploy Condition="'$(Deploy)' == ''">true</Deploy>
-        <ModDestination>$(GameDir)BepInEx\plugins</ModDestination>
+        <ModDestination>$(GameRoot)BepInEx\plugins</ModDestination>
 
         <TargetFramework>net48</TargetFramework>
         <AssemblyName>Apul.NO_Optimisation</AssemblyName>
