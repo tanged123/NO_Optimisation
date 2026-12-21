@@ -138,7 +138,7 @@ internal sealed class MissileOptimisations : OptimisationModule
             destination.y = Mathf.Max(destination.y, Datum.LocalSeaY + __instance.altitudeTarget);
 #pragma warning restore Harmony003
             var target = destination - selfGlobalPosition;
-            var velocity = selfMissile.rb.velocity;
+            var velocity = selfMissile.rb.linearVelocity;
             velocity.y = 0f;
             target = Vector3.RotateTowards(velocity.normalized, target, 0.17453292f, 0f);
             var throttle = 1f;
@@ -204,8 +204,9 @@ internal sealed class MissileOptimisations : OptimisationModule
             target.y = 0f;
             var vector2 = selfPosition + target.normalized * num3;
             vector2.y = Datum.LocalSeaY;
+            // 0.35 terrain following uses AutopilotAvoid (statics, exclusion zones and water), same as vanilla
             if (Physics.Linecast(vector2 + Vector3.up * 5000f, vector2 - Vector3.up * 5000f, out var hitInfo,
-                    PhysicsLayers.StaticsMask | PhysicsLayers.ExclusionZonesMask))
+                    PhysicsLayers.AutopilotAvoid))
             {
                 vector2 = hitInfo.point;
                 vector2.y = Mathf.Max(vector2.y, Datum.LocalSeaY);
@@ -218,7 +219,7 @@ internal sealed class MissileOptimisations : OptimisationModule
             vector2 += Vector3.up * __instance.altitudeTarget;
             if (selfMissile.radarAlt < __instance.altitudeTarget * 2f)
             {
-                var num4 = __instance.altitudeTarget - (selfMissile.radarAlt + selfMissile.rb.velocity.y * 4f);
+                var num4 = __instance.altitudeTarget - (selfMissile.radarAlt + selfMissile.rb.linearVelocity.y * 4f);
                 __instance.altitudeTrim += num4;
                 __instance.altitudeTrim = Mathf.Max(__instance.altitudeTrim, 0f);
                 vector2 += __instance.altitudeTrim * Vector3.up;
@@ -230,7 +231,7 @@ internal sealed class MissileOptimisations : OptimisationModule
             
             var vector3 = Vector3.Lerp(__instance.terrainClearVector, vector2 - selfPosition, 0.8f);
             if (!Physics.Linecast(selfPosition - Vector3.up * 2f, selfPosition + vector3 * 0.9f,
-                    PhysicsLayers.StaticsMask | PhysicsLayers.ExclusionZonesMask))
+                    PhysicsLayers.AutopilotAvoid))
                 __instance.terrainClearVector = vector3;
             else
                 __instance.terrainClearVector = Vector3.Lerp(__instance.terrainClearVector, Vector3.up * 1000f, 0.1f);
@@ -284,7 +285,7 @@ internal sealed class MissileOptimisations : OptimisationModule
             
             var xform = __instance.transform;
             var forward = xform.forward;
-            var relativeAirVelocity = rb.velocity - state.Wind;
+            var relativeAirVelocity = rb.linearVelocity - state.Wind;
             var sqrMagnitude = relativeAirVelocity.sqrMagnitude;
             var normalized =
                 Vector3.Cross(Vector3.Cross(forward, relativeAirVelocity), relativeAirVelocity).normalized;
@@ -354,6 +355,8 @@ internal sealed class MissileOptimisations : OptimisationModule
             __instance.seeker?.Seek();
             __instance.Steering();
             __instance.ApplyAero();
+            // 0.35: water is no longer a flat plane at sea level, so the missile asks WaterManager
+            __instance.underwater = __instance.underwater || WaterManager.IsUnderWater(__instance.transform.position);
             __instance.DetectCollisions();
             return false;
         }

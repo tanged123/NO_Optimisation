@@ -76,8 +76,9 @@ internal sealed partial class HeadlessServerOptimisations
             if (__instance.fireLifetime <= 0f || __instance.fireDamage <= 0f)
                 return true;
             
-            if ((!__instance.snapToWater && __instance.transform.position.y < Datum.LocalSeaY) ||
-                (__instance.snapToWater && __instance.transform.parent.position.y < Datum.LocalSeaY - 10f))
+            // 0.35 water check (water is no longer a flat plane at sea level)
+            var underwater = WaterManager.IsUnderWater(__instance.transform.parent.position, out var depth);
+            if ((!__instance.snapToWater && underwater) || (__instance.snapToWater && underwater && depth >= 10f))
             {
                 foreach (var behaviour in __instance.systemBehaviours) behaviour.Stop();
                 __instance.ParentObjectCulled();
@@ -354,6 +355,8 @@ internal sealed partial class HeadlessServerOptimisations
         // ReSharper disable once InconsistentNaming
         private static bool LaserFixedUpdatePrefix(Laser __instance)
         {
+            // Headless copy of Laser.FixedUpdate (0.35) without the beam, particles and sound, plus the owner
+            // self-damage fix. Keep the aiming and damage maths in step with vanilla.
             var vector = __instance.currentTargetTransform != null
                 ? __instance.currentTargetTransform.position
                 : __instance.transform.position + __instance.transform.forward * 20000f;
@@ -361,6 +364,14 @@ internal sealed partial class HeadlessServerOptimisations
                 !__instance.attachedUnit.NetworkHQ.IsTargetBeingTracked(__instance.currentTarget) &&
                 __instance.attachedUnit.NetworkHQ.TryGetKnownPosition(__instance.currentTarget, out var knownPosition))
                 vector = knownPosition.ToLocalPosition();
+            if (__instance.currentTargetTransform != null && __instance.currentTarget is not Missile)
+            {
+                __instance.WanderBeam();
+                __instance.beamWanderSmoothed = Vector3.SmoothDamp(__instance.beamWanderSmoothed,
+                    __instance.beamWanderTarget, ref __instance.beamWanderSmoothingVel, 1f);
+                vector += __instance.beamWanderSmoothed;
+            }
+            
             var vector2 = vector - __instance.transform.position;
             __instance.directionTransform.rotation = Quaternion.LookRotation(
                 Vector3.RotateTowards(__instance.transform.forward, vector2, __instance.maxAngle * (Mathf.PI / 180f),
@@ -369,31 +380,55 @@ internal sealed partial class HeadlessServerOptimisations
             if (num > 1f) vector = __instance.transform.position + __instance.directionTransform.forward * 20000f;
             if (__instance.fireCommanded && num < 1f)
             {
-                var num2 = 1f;
+                __instance.powerRatio = 1f;
                 if (!__instance.vehicularPowerSupply)
                 {
                     var powerRequested = __instance.fireTime < 0.2f ? __instance.power * 0.1f : __instance.power;
-                    num2 = Mathf.Clamp01(__instance.powerSupply.DrawPower(powerRequested) / __instance.power);
+                    var drawn = __instance.powerSupply.DrawPower(powerRequested);
+                    __instance.powerRatio = Mathf.Clamp01(drawn / __instance.power);
+                    var chargeKJ = __instance.powerSupply.GetChargeKJ();
+                    __instance.powerRatio *= Mathf.InverseLerp(__instance.minCharge, __instance.minCharge * 1.2f,
+                        chargeKJ);
                 }
                 
+                var start = __instance.directionTransform.position +
+                            FastMath.NormalizedDirection(__instance.directionTransform.position, vector) *
+                            __instance.nearClip;
                 // Prevent laser self damage to owner unit
-                if (LaserSelfDamageFix.LinecastIgnoringOwner(__instance.directionTransform.position, vector,
-                        out var hitInfo, ~PhysicsLayers.ExclusionZonesMask, __instance.attachedUnit))
+                if (LaserSelfDamageFix.LinecastIgnoringOwner(start, vector, out var hitInfo,
+                        ~PhysicsLayers.ExclusionZonesMask, __instance.attachedUnit))
                 {
                     __instance.hitTransform = hitInfo.collider.transform;
-                    __instance.hitOffset = __instance.hitTransform.InverseTransformPoint(hitInfo.point);
+                    __instance.hitOffset = __instance.currentTargetTransform != null
+                        ? __instance.currentTargetTransform.InverseTransformPoint(hitInfo.point)
+                        : hitInfo.point;
                     var component = hitInfo.collider.gameObject.GetComponent<IDamageable>();
-                    if (component != null && Time.timeSinceLevelLoad - __instance.lastDamageTick > 0.2f)
+                    if (component != null &&
+                        Time.timeSinceLevelLoad - __instance.lastDamageTick > __instance.damageTickRate)
                     {
                         __instance.lastDamageTick = Time.timeSinceLevelLoad;
-                        var num3 = __instance.damageAtRange.Evaluate(hitInfo.distance) * num2;
+                        var unit = component.GetUnit();
+                        var targetSpeed = unit != null ? unit.speed : 0f;
+                        // Vanilla 0.35: stationary targets take no laser damage
+                        var effectiveness = targetSpeed == 0f
+                            ? 0f
+                            : __instance.GetTheoreticalEffectiveness(hitInfo.point.ToGlobalPosition(), targetSpeed);
+                        var damageScale = effectiveness * __instance.powerRatio;
                         GwWeaponDamageCompatibility.TakeDamage(component, 0f,
-                            __instance.blastDamage * num3 * 0.2f, 1f,
-                            __instance.fireDamage * num3 * 0.2f, 0f,
+                            __instance.blastDamage * damageScale * 0.2f, 1f,
+                            __instance.fireDamage * damageScale * 0.2f, 0f,
                             __instance.attachedUnit.persistentID, __instance.info.weaponName);
                     }
                 }
+                else
+                {
+                    __instance.hitTransform = null;
+                    __instance.hitOffset = __instance.currentTargetTransform != null
+                        ? __instance.currentTargetTransform.InverseTransformPoint(vector)
+                        : vector;
+                }
                 
+                // Vanilla advances fireTime in LaserSound(), which is no-opped on headless
                 __instance.fireTime += Time.deltaTime;
             }
             else
@@ -416,7 +451,6 @@ internal sealed partial class HeadlessServerOptimisations
             __instance.launched = true;
             __instance.aircraft = __instance.part.parentUnit as Aircraft;
             __instance.player = __instance.aircraft!.Player;
-            __instance.unitName = __instance.aircraft.unitName;
             __instance.ID = __instance.aircraft.persistentID;
             __instance.HQ = __instance.aircraft.NetworkHQ;
             __instance.Owner = __instance.aircraft.Owner;
@@ -477,7 +511,7 @@ internal sealed partial class HeadlessServerOptimisations
             }
             
             __instance.burnTime -= Time.deltaTime;
-            if (__instance.transform.position.GlobalY() <= 0f)
+            if (WaterManager.IsUnderWater(__instance.transform.position))
             {
                 __instance.burnTime = 0f;
                 __instance.velocity = Vector3.zero;
